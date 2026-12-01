@@ -255,6 +255,14 @@ menu "Device Support"
 		help
 		  Say Y if you want to include arm32 support for Samsung Galaxy J1 (2016)
 
+	config SAMSUNG_GALAXYSMTD
+		bool "Support for Samsung Galaxy S GT-I9000 (galaxysmtd)"
+		default n
+		depends on EXYNOS_3110
+		help
+		  Say Y if you want to include ARMv7 support for the Samsung Galaxy S
+		  GT-I9000 (S5PC110 / Hummingbird).
+
 	config SAMSUNG_JACKPOTLTE
 		bool "Support for Samsung Galaxy A8 (2018)"
 		default n

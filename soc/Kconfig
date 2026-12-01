@@ -63,6 +63,13 @@ config SONY
 		help
 		  Say Y if your device uses Samsung Exynos3475 SoC
 
+	config EXYNOS_3110
+		bool "Support for Samsung S5PC110 / Exynos 3110"
+		select EXYNOS
+		help
+		  Say Y if your device uses the S5PC110 (Hummingbird) SoC,
+		  also marketed as Exynos 3110.
+
 	config EXYNOS_3830
 		bool "Support for Exynos 850"
 		select EXYNOS

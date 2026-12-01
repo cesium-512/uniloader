@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef EXYNOS3110_H_
+#define EXYNOS3110_H_
+
+#define EXYNOS3110_UART2_BASE		0xE2900800
+#define EXYNOS3110_UART_UTRSTAT		0x10
+#define EXYNOS3110_UART_UTXH		0x20
+#define EXYNOS3110_UART_TX_EMPTY	(1u << 1)
+
+#endif

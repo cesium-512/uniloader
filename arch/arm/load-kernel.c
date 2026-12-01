@@ -58,11 +58,16 @@ extern uint32_t delta_value;
 
 static void fb_mark(unsigned int byte_off, unsigned int color)
 {
+#if CONFIG_XNU_FB_BASE != 0
 	volatile unsigned int *fb = (volatile unsigned int *)CONFIG_XNU_FB_BASE;
 	unsigned int i;
 
 	for (i = 0; i < CONFIG_XNU_FB_WIDTH * 24; i++)
 		fb[(byte_off >> 2) + i] = color;
+#else
+	(void)byte_off;
+	(void)color;
+#endif
 }
 
 
@@ -216,7 +221,7 @@ void arch_load_kernel_xnu(void *kernel, void *dt, void *ramdisk)
 	 * followed by the count LZ4 blocks.
 	 */
 	{
-		extern unsigned char cacheslice_start, cacheslice_end;
+		extern unsigned char cacheslice_start;
 		extern unsigned int cacheslice_size;
 		const unsigned char *cs = (const unsigned char *)
 		    (unsigned long)&cacheslice_start + delta_value;

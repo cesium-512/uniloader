@@ -69,13 +69,10 @@ _start:
 	mcr	p15, 4, r1, c1, c1, 2	/* HCPTR: full coprocessor access */
 	mov	r1, #0
 	mcr	p15, 4, r1, c2, c0, 2	/* HTTBCR = 0 */
-	movw	r2, #0x5000		/* keep painting - now in magenta slot */
-	movt	r2, #0x57E6
-	movw	r3, #0x00FF
-	movt	r3, #0xFFFF
 	ldr	r1, =entered_hyp
 	mov	r3, #1
 	str	r3, [r1]
+#if CONFIG_XNU_FB_BASE != 0
 	movw	r2, #0x5000
 	movt	r2, #0x57E6
 	movw	r3, #0x00FF
@@ -84,6 +81,7 @@ _start:
 91:	str	r3, [r2], #4
 	subs	r1, r1, #1
 	bne	91b
+#endif
 	mov	r1, #0x13		/* SVC | irq+fiq stay masked via SPSR */
 	orr	r1, r1, #0xc0
 	msr	spsr_cxsf, r1
@@ -291,10 +289,12 @@ eng2:
  * r0 = framebuffer base, r1 = color.  Clobbers r0-r2 only.
  */
 paint:
+#if CONFIG_XNU_FB_BASE != 0
 	mov	r2, #1600
 71:	str	r1, [r0], #4
 	subs	r2, r2, #1
 	bne	71b
+#endif
 	bx	lr
 
 /*
@@ -323,6 +323,7 @@ ENTRY(jump_to_xnu)
 	mov r3, r0              /* stash entry */
 	mov r0, r1              /* r0 = boot_args (physical) */
 
+#if CONFIG_XNU_FB_BASE != 0
 	/* DIAG: WHITE @fb+0xE4000 = about to bx into the kernel. */
 	movw	r1, #0xD000
 	movt	r1, #0x57EE
@@ -332,6 +333,7 @@ ENTRY(jump_to_xnu)
 91:	str	r2, [r1], #4
 	subs	ip, ip, #1
 	bne	91b
+#endif
 
 	mov r1, #0
 	mov r2, #0

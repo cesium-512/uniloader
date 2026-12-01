@@ -43,11 +43,6 @@ void main(void* dt, void* kernel, void* ramdisk)
 	{
 		extern unsigned int entered_hyp;
 		unsigned int sctlr, cpacr, cpsr_v;
-		static const unsigned int probes[] = {
-			0x20630000, 0x20800000, 0x21000000, 0x22001000,
-			0x24000000, 0x28000000, 0x30000000, 0x38000000,
-			0x40000000, 0x48000000, 0x50000000, 0x55000000
-		};
 
 		__asm__ __volatile__("mrc p15, 0, %0, c1, c0, 0"
 				     : "=r"(sctlr));
@@ -58,11 +53,17 @@ void main(void* dt, void* kernel, void* ramdisk)
 		       cpsr_v, sctlr, cpacr);
 		printk(KERN_INFO, "entered_hyp=%u\n", entered_hyp);
 
-#ifndef CONFIG_QEMU_BOARD_VIRT_ARM
+#if !defined(CONFIG_QEMU_BOARD_VIRT_ARM) && \
+	!defined(CONFIG_SAMSUNG_GALAXYSMTD)
 		/* BRING-UP (J1): probe physical DRAM windows left free by
 		 * S-Boot.  Not valid on QEMU virt - those addresses are
 		 * outside the 0x40000000 RAM and would abort. */
 		{
+			static const unsigned int probes[] = {
+				0x20630000, 0x20800000, 0x21000000, 0x22001000,
+				0x24000000, 0x28000000, 0x30000000, 0x38000000,
+				0x40000000, 0x48000000, 0x50000000, 0x55000000
+			};
 			unsigned int i;
 
 			for (i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
