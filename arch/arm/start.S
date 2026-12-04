@@ -48,6 +48,32 @@ zimg_header:
 .globl _start
 .align	2
 _start:
+#ifdef CONFIG_SAMSUNG_WAVE_HANDOFF_TEST
+	/* Mark the first enabled FIMD window before any C startup. */
+	ldr	r3, =0xF8000020
+	mov	r2, #0
+.Lwave_find_window:
+	ldr	r1, [r3, r2, lsl #2]
+	tst	r1, #1
+	bne	.Lwave_window_found
+	add	r2, r2, #1
+	cmp	r2, #5
+	blo	.Lwave_find_window
+	b	.Lwave_marker_done
+.Lwave_window_found:
+	ldr	r0, =0xF80000A0
+	add	r0, r0, r2, lsl #3
+	ldr	r0, [r0]
+	cmp	r0, #0
+	beq	.Lwave_marker_done
+	ldr	r1, =0xFF00FF00
+	mov	r2, #64
+.Lwave_paint_entry:
+	str	r1, [r0], #4
+	subs	r2, r2, #1
+	bne	.Lwave_paint_entry
+.Lwave_marker_done:
+#endif
 	/* Only CPU0 continues; park any secondary cores S-Boot released.
 	 * Concurrent entry corrupts everything downstream silently. */
 	mrc	p15, 0, r12, c0, c0, 5	/* MPIDR */
@@ -356,21 +382,27 @@ entered_hyp:
 .section .payload, "ax", %progbits
 .globl _kernel_start
 _kernel_start:
+#if !defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
 	.incbin "blob/Image"
+#endif
 .globl _kernel_end
 _kernel_end:
 
 .align	4
 .globl _dt_start
 _dt_start:
+#if !defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
 	.incbin "blob/dtb"
+#endif
 .globl _dt_end
 _dt_end:
 
 .align	4
 .globl _ramdisk_start
 _ramdisk_start:
+#if !defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
 	.incbin "blob/ramdisk"
+#endif
 .globl _ramdisk_end
 _ramdisk_end:
 

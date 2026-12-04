@@ -263,6 +263,23 @@ menu "Device Support"
 		  Say Y if you want to include ARMv7 support for the Samsung Galaxy S
 		  GT-I9000 (S5PC110 / Hummingbird).
 
+	config SAMSUNG_WAVE
+		bool "Support for Samsung Wave GT-S8500"
+		default n
+		depends on EXYNOS_3110
+		help
+		  Say Y to build a minimal handoff diagnostic for the Samsung Wave
+		  GT-S8500. DRAM and display are expected to be initialized by FOTA.
+
+	config SAMSUNG_WAVE_HANDOFF_TEST
+		bool "Build a Wave framebuffer handoff diagnostic"
+		default n
+		depends on SAMSUNG_WAVE
+		help
+		  Run uniLoader's board and driver initialization, paint a marker
+		  into the framebuffer configured by FOTA, then halt instead of
+		  booting an embedded kernel.
+
 	config SAMSUNG_JACKPOTLTE
 		bool "Support for Samsung Galaxy A8 (2018)"
 		default n

@@ -41,5 +41,31 @@ make ARCH=aarch64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=/bin dreamlte_defconfig
 make ARCH=aarch64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=/bin
 ```
 
+## Samsung Wave GT-S8500 FOTA handoff diagnostic
+
+`s8500_handoff_test_defconfig` builds a raw ARM loader image with no embedded
+kernel, DeviceTree, or ramdisk. It expects FOTA to have initialized DRAM and
+the FIMD display. The first instructions paint a green strip into the first
+enabled FIMD window before C startup. The C diagnostic paints the checkerboard
+before running uniLoader's console, board, and driver initialization hooks.
+Since XNU embedding is disabled, XNU-specific fixed
+framebuffer probes are not built; uniLoader reads an enabled FIMD window's
+framebuffer base, resolution, and line stride, detects its 16- or 24-bit pixel
+format and the corresponding 16- or 32-bit storage width, paints a full-screen
+checkerboard, and halts.
+This tests the FOTA-to-uniLoader handoff only; it does not boot XNU or validate
+the display timing or pixel format.
+
+Build the uncompressed `uniLoader` output:
+
+```sh
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- s8500_handoff_test_defconfig
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi-
+```
+
+The resulting `uniLoader` is the raw image expected at `/g/uniloader` by the
+S8500 FOTA loader. This diagnostic has not been validated on hardware.
+
+
 ## License
 This project is licensed under GPLv2.
