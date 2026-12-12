@@ -22,4 +22,11 @@ struct board_data {
 	unsigned int quirks;
 };
 
+#if defined(CONFIG_SAMSUNG_WAVE) && defined(CONFIG_EMBED_XNU)
+void wave_boot_marker(unsigned int stage);
+extern unsigned int wave_xnu_diag_stack[1024];
+struct video_info;
+const struct video_info *wave_get_video_info(void);
+#endif
+
 #endif /* BOARD_H_ */

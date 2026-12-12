@@ -82,7 +82,7 @@ __attribute__((weak)) void early_console_init(void)
 
 void printk(int log_level, const char *fmt, ...)
 {
-	if (log_level > CONFIG_LOGLEVEL || !n_consoles)
+	if (log_level > CONFIG_LOGLEVEL)
 		return;
 
 	va_list args;
@@ -93,6 +93,37 @@ void printk(int log_level, const char *fmt, ...)
 	va_end(args);
 
 	const char *prefix = log_prefix(log_level);
+
+	/* Mirror every line into a DRAM ring at 0x47F00800 (bank1) so the
+	 * boot log survives to the next boot and can be pulled with bterm
+	 * `dumpram`.  Layout: [0]='ULOG' [1]=pos, data at +0x10, capacity
+	 * 0x7F0 (page ends before the kernel's +0x1000 text ring). */
+	{
+		volatile uint32_t *h = (volatile uint32_t *)0x47F00800u;
+		volatile char *d = (volatile char *)0x47F00810u;
+		uint32_t pos;
+		const char *s;
+		char nl = '\n';
+
+		if (h[0] != 0x554C4F47u) {
+			h[0] = 0x554C4F47u;
+			h[1] = 0;
+			__asm__ __volatile__("dsb sy" ::: "memory");
+		}
+		pos = h[1];
+		for (s = prefix; *s; s++) {
+			if (pos >= 0x7F0) pos = 0;
+			d[pos++] = *s;
+		}
+		for (s = print_buffer; *s; s++) {
+			if (pos >= 0x7F0) pos = 0;
+			d[pos++] = *s;
+		}
+		if (pos >= 0x7F0) pos = 0;
+		d[pos++] = nl;
+		h[1] = pos;
+		__asm__ __volatile__("dsb sy" ::: "memory");
+	}
 
 	for (unsigned int i = 0; i < n_consoles; i++)
 		consoles[i]->write(log_level, prefix, print_buffer);

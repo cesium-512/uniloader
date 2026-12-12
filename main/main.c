@@ -12,7 +12,20 @@
 
 extern struct board_data board_ops;
 
-#ifdef CONFIG_SAMSUNG_WAVE_HANDOFF_TEST
+#ifdef CONFIG_GALAXYSMTD_RECOVERY_DIAGNOSTIC
+extern void galaxysmtd_show_recovery_diagnostic(void);
+
+void main(void *dt, void *kernel, void *ramdisk)
+{
+	(void)dt;
+	(void)kernel;
+	(void)ramdisk;
+
+	galaxysmtd_show_recovery_diagnostic();
+	for (;;)
+		__asm__ volatile ("wfi");
+}
+#elif defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
 #define FIMD_BASE		0xF8000000
 #define FIMD_VIDTCON2		(FIMD_BASE + 0x0018)
 #define FIMD_WINCON0		(FIMD_BASE + 0x0020)
@@ -132,18 +145,28 @@ static void print_splash(void)
 }
 
 extern void fb_mark_asm(unsigned int byte_off, unsigned int color);
+extern void wave_init_bar(unsigned int step);
 
 void main(void* dt, void* kernel, void* ramdisk)
 {
+#if defined(CONFIG_SAMSUNG_WAVE) && defined(CONFIG_EMBED_XNU)
+	wave_boot_marker(1);
+#endif
+	wave_init_bar(0);
 	early_console_init();
+	wave_init_bar(1);
 
 	INITCALL(board_ops.ops.early_init);
+	wave_init_bar(2);
 
 	driver_probe_all(board_ops.devices, board_ops.num_devices);
+	wave_init_bar(3);
 
 	print_splash();
+	wave_init_bar(4);
 
 	INITCALL(board_ops.ops.late_init);
+	wave_init_bar(5);
 
 	/* Framebuffer console is live now - dump handover environment. */
 	{
@@ -158,9 +181,9 @@ void main(void* dt, void* kernel, void* ramdisk)
 		printk(KERN_INFO, "cpu: CPSR=%08x SCTLR=%08x CPACR=%08x\n",
 		       cpsr_v, sctlr, cpacr);
 		printk(KERN_INFO, "entered_hyp=%u\n", entered_hyp);
+		wave_init_bar(6);
 
-#if !defined(CONFIG_QEMU_BOARD_VIRT_ARM) && \
-	!defined(CONFIG_SAMSUNG_GALAXYSMTD)
+#if defined(CONFIG_SAMSUNG_J1XLTE)
 		/* BRING-UP (J1): probe physical DRAM windows left free by
 		 * S-Boot.  Not valid on QEMU virt - those addresses are
 		 * outside the 0x40000000 RAM and would abort. */
@@ -188,11 +211,12 @@ void main(void* dt, void* kernel, void* ramdisk)
 #endif
 	}
 
+	wave_init_bar(7);
 	boot_kernel(dt, kernel, ramdisk);
+	wave_init_bar(8);
 
 	// todo: reset the board?
 	printk(KERN_EMERG, "Something wrong happened, we shouldn't be here. Hanging....\n");
 	HANG();
 }
-
 #endif

@@ -453,6 +453,9 @@ quiet_cmd_lz4_uniloader = LZ4     $@.lz4
 uniLoader: $(uniloader-all) arch/$(ARCH)/linker.lds FORCE
 	$(call if_changed,uniloader_link)
 	$(call if_changed,uniloader_objcopy)
+ifdef CONFIG_SAMSUNG_GALAXYSMTD
+	python3 tools/fixup_zimage_size.py uniLoader
+endif
 ifdef CONFIG_COMPRESS_GZIP
 	$(call if_changed,gzip_uniloader)
 endif

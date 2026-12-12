@@ -2,9 +2,9 @@
 /*
  * Copyright (c) 2022, Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
  *
- * Samsung S-Boot integration (j1xlte):
+ * Samsung S-Boot integration:
  *  - Stock-zImage-style head: 8x nop sled, branch over the magic at 0x24,
- *    real entry at 0x2C - byte-compatible with what S-Boot expects.
+ *    real entry offset selected to match the target's stock image.
  *  - Earliest diagnostics: solid bars painted into candidate bootloader
  *    framebuffers before anything else can fail (see _start).
  *  - S-Boot loads the payload at its own hardcoded address which we do not
@@ -38,17 +38,26 @@ zimg_header:
 	mov	r0, r0
 	mov	r0, r0
 	mov	r0, r0
-	b	1f			@ branch over the magic (@0x20 -> 0x40)
+	b	1f			@ branch over header fields
 	.word	0x016f2818		@ ARM linux zImage magic @0x24
+#ifdef CONFIG_SAMSUNG_GALAXYSMTD
+	.word	0			@ JM2 load-address field
+	.word	0			@ patched to the flat image size after objcopy
+#else
 	.word	0			@ preferred load address (unused)
 	.space	0x14			@ pad; entry lands on the 64B line @0x40
+#endif
 1:
 
+/* Keep the entry in the header section; .text.start is 64-byte aligned. */
+#ifndef CONFIG_SAMSUNG_GALAXYSMTD
 .section .text.start
+#endif
 .globl _start
 .align	2
 _start:
-#ifdef CONFIG_SAMSUNG_WAVE_HANDOFF_TEST
+#if defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST) || \
+	(defined(CONFIG_SAMSUNG_WAVE) && defined(CONFIG_EMBED_XNU))
 	/* Mark the first enabled FIMD window before any C startup. */
 	ldr	r3, =0xF8000020
 	mov	r2, #0
@@ -66,6 +75,20 @@ _start:
 	ldr	r0, [r0]
 	cmp	r0, #0
 	beq	.Lwave_marker_done
+	ldr	r3, =0xF8000018
+	ldr	r3, [r3]
+	ubfx	r3, r3, #11, #11
+	cmp	r3, #160
+	blo	.Lwave_marker_done
+	ldr	r3, =0xF8000100
+	add	r3, r3, r2, lsl #2
+	ldr	r3, [r3]
+	ubfx	r1, r3, #0, #13
+	ubfx	r3, r3, #13, #13
+	add	r1, r1, r3
+	mov	r3, #160
+	mul	r1, r3, r1
+	add	r0, r0, r1
 	ldr	r1, =0xFF00FF00
 	mov	r2, #64
 .Lwave_paint_entry:
@@ -315,13 +338,7 @@ eng2:
  * r0 = framebuffer base, r1 = color.  Clobbers r0-r2 only.
  */
 paint:
-#if CONFIG_XNU_FB_BASE != 0
-	mov	r2, #1600
-71:	str	r1, [r0], #4
-	subs	r2, r2, #1
-	bne	71b
-#endif
-	bx	lr
+	bx	lr			/* console-only mode: no progress squares/bars */
 
 /*
  * fb_mark_asm(byte_off, color): paint a bar at FB_BASE + byte_off.
@@ -368,6 +385,254 @@ ENTRY(jump_to_xnu)
 	bx r3                   /* jump to the kernel entry */
 END(jump_to_xnu)
 
+/*
+ * The Wave XNU entry shim runs after the first verified XNU instruction.
+ * The loader writes the continuation address into wave_xnu_entry_continue.
+ */
+ENTRY(wave_xnu_entry_marker)
+	push	{r0-r3, r12, lr}
+	bl	wave_kprog
+	pop	{r0-r3, r12, lr}
+	mov	r1, #0		/* replay displaced insn */
+	ldr	pc, .Lwave_xnu_entry_continue
+	.align	2
+.Lwave_xnu_entry_continue:
+.global wave_xnu_entry_continue
+wave_xnu_entry_continue:
+	.word	0
+END(wave_xnu_entry_marker)
+
+/*
+ * XNU's entry has loaded physBase, virtBase, and memSize before this hook.
+ * Replay its displaced memSize load, mark progress, then resume at +0x3c.
+ */
+ENTRY(wave_xnu_args_marker)
+	ldr	r10, [r0, #12]
+	push	{r0-r3, r12, lr}
+	bl	wave_kprog
+	pop	{r0-r3, r12, lr}
+	ldr	pc, .Lwave_xnu_args_continue
+	.align	2
+.Lwave_xnu_args_continue:
+.global wave_xnu_args_continue
+wave_xnu_args_continue:
+	.word	0
+END(wave_xnu_args_marker)
+
+/*
+ * XNU is entering page-table setup. Replay each displaced instruction,
+ * mark progress, and continue at the following instruction.
+ */
+ENTRY(wave_xnu_table_start_marker)
+	ldr	r4, [r0, #16]
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	pc, .Lwave_xnu_table_start_continue
+	.align	2
+.Lwave_xnu_table_start_continue:
+.global wave_xnu_table_start_continue
+wave_xnu_table_start_continue:
+	.word	0
+END(wave_xnu_table_start_marker)
+
+ENTRY(wave_xnu_table_zero_marker)
+	mov	r6, #2
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	pc, .Lwave_xnu_table_zero_continue
+	.align	2
+.Lwave_xnu_table_zero_continue:
+.global wave_xnu_table_zero_continue
+wave_xnu_table_zero_continue:
+	.word	0
+END(wave_xnu_table_zero_marker)
+
+ENTRY(wave_xnu_table_map_marker)
+	mov	r5, #0
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	pc, .Lwave_xnu_table_map_continue
+	.align	2
+.Lwave_xnu_table_map_continue:
+.global wave_xnu_table_map_continue
+wave_xnu_table_map_continue:
+	.word	0
+END(wave_xnu_table_map_marker)
+
+ENTRY(wave_xnu_cache_second_marker)
+	mov	r11, #2
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	pc, .Lwave_xnu_cache_second_continue
+	.align	2
+.Lwave_xnu_cache_second_continue:
+.global wave_xnu_cache_second_continue
+wave_xnu_cache_second_continue:
+	.word	0
+END(wave_xnu_cache_second_marker)
+
+ENTRY(wave_xnu_cache_done_marker)
+	mov	r11, #0
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	pc, .Lwave_xnu_cache_done_continue
+	.align	2
+.Lwave_xnu_cache_done_continue:
+.global wave_xnu_cache_done_continue
+wave_xnu_cache_done_continue:
+	.word	0
+END(wave_xnu_cache_done_marker)
+
+ENTRY(wave_xnu_stack_start_marker)
+	mcr	p15, 0, r11, c13, c0, 3
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	pc, .Lwave_xnu_stack_start_continue
+	.align	2
+.Lwave_xnu_stack_start_continue:
+.global wave_xnu_stack_start_continue
+wave_xnu_stack_start_continue:
+	.word	0
+END(wave_xnu_stack_start_marker)
+
+/*
+ * This hook runs after XNU loads its high virtual stack, but before enabling
+ * the MMU. Use a private physical stack for the LCD diagnostic.
+ */
+ENTRY(wave_xnu_stack_load_marker)
+	sub	sp, sp, #0x50
+	.inst	0xE58FD004		/* str sp, [pc, #4] */
+	.inst	0xE58FC004		/* str r12, [pc, #4] */
+	b	1f
+.Lwave_xnu_stack_load_saved_sp:
+	.word	0
+.Lwave_xnu_stack_load_saved_r12:
+	.word	0
+1:
+	ldr	r12, =wave_xnu_diag_stack
+	add	sp, r12, #(1024 * 4)
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	sp, .Lwave_xnu_stack_load_saved_sp
+	ldr	r12, .Lwave_xnu_stack_load_saved_r12
+	ldr	pc, .Lwave_xnu_stack_load_continue
+	.align	2
+.Lwave_xnu_stack_load_continue:
+.global wave_xnu_stack_load_continue
+wave_xnu_stack_load_continue:
+	.word	0
+END(wave_xnu_stack_load_marker)
+
+ENTRY(wave_xnu_cache_config_applied_marker)
+	mcr	p15, 1, r11, c9, c0, 2
+	sub	sp, sp, #0x50
+	.inst	0xE58FD004
+	.inst	0xE58FC004
+	b	1f
+.Lwave_xnu_cache_config_saved_sp:
+	.word	0
+.Lwave_xnu_cache_config_saved_r12:
+	.word	0
+1:
+	ldr	r12, =wave_xnu_diag_stack
+	add	sp, r12, #(1024 * 4)
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	sp, .Lwave_xnu_cache_config_saved_sp
+	ldr	r12, .Lwave_xnu_cache_config_saved_r12
+	ldr	pc, .Lwave_xnu_cache_config_applied_continue
+	.align	2
+.Lwave_xnu_cache_config_applied_continue:
+.global wave_xnu_cache_config_applied_continue
+wave_xnu_cache_config_applied_continue:
+	.word	0
+END(wave_xnu_cache_config_applied_marker)
+
+ENTRY(wave_xnu_dacr_applied_marker)
+	mcr	p15, 0, r11, c3, c0, 0
+	sub	sp, sp, #0x50
+	.inst	0xE58FD004
+	.inst	0xE58FC004
+	b	1f
+.Lwave_xnu_dacr_saved_sp:
+	.word	0
+.Lwave_xnu_dacr_saved_r12:
+	.word	0
+1:
+	ldr	r12, =wave_xnu_diag_stack
+	add	sp, r12, #(1024 * 4)
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	sp, .Lwave_xnu_dacr_saved_sp
+	ldr	r12, .Lwave_xnu_dacr_saved_r12
+	ldr	pc, .Lwave_xnu_dacr_applied_continue
+	.align	2
+.Lwave_xnu_dacr_applied_continue:
+.global wave_xnu_dacr_applied_continue
+wave_xnu_dacr_applied_continue:
+	.word	0
+END(wave_xnu_dacr_applied_marker)
+
+ENTRY(wave_xnu_mmu_enable_marker)
+	orr	r11, r11, r7
+	sub	sp, sp, #0x50
+	.inst	0xE58FD004
+	.inst	0xE58FC004
+	b	1f
+.Lwave_xnu_mmu_enable_saved_sp:
+	.word	0
+.Lwave_xnu_mmu_enable_saved_r12:
+	.word	0
+1:
+	ldr	r12, =wave_xnu_diag_stack
+	add	sp, r12, #(1024 * 4)
+	push	{r0-r12, lr}
+	bl	wave_kprog
+	pop	{r0-r12, lr}
+	ldr	sp, .Lwave_xnu_mmu_enable_saved_sp
+	ldr	r12, .Lwave_xnu_mmu_enable_saved_r12
+	ldr	pc, .Lwave_xnu_mmu_enable_continue
+	.align	2
+.Lwave_xnu_mmu_enable_continue:
+.global wave_xnu_mmu_enable_continue
+wave_xnu_mmu_enable_continue:
+	.word	0
+END(wave_xnu_mmu_enable_marker)
+
+ENTRY(wave_xnu_post_mmu_marker)
+	push	{r0-r1, r12, lr}
+	ldr	r0, .Lwave_xnu_post_mmu_fb_va
+	movw	r1, #0x00FF
+	movt	r1, #0xFF00
+	mov	r12, #64
+1:
+	str	r1, [r0], #4
+	subs	r12, r12, #1
+	bne	1b
+	pop	{r0-r1, r12, lr}
+	mrc	p15, 0, r2, c1, c0, 2
+	mov	r3, #15
+	ldr	pc, .Lwave_xnu_post_mmu_continue
+	.align	2
+.Lwave_xnu_post_mmu_fb_va:
+.global wave_xnu_post_mmu_fb_va
+wave_xnu_post_mmu_fb_va:
+	.word	0
+.Lwave_xnu_post_mmu_continue:
+.global wave_xnu_post_mmu_continue
+wave_xnu_post_mmu_continue:
+	.word	0
+END(wave_xnu_post_mmu_marker)
+
 /* Published relocation delta (written by the engine, read by C code). */
 .data
 .globl delta_value
@@ -382,7 +647,8 @@ entered_hyp:
 .section .payload, "ax", %progbits
 .globl _kernel_start
 _kernel_start:
-#if !defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
+#if !defined(CONFIG_GALAXYSMTD_RECOVERY_DIAGNOSTIC) && \
+	!defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
 	.incbin "blob/Image"
 #endif
 .globl _kernel_end
@@ -391,7 +657,8 @@ _kernel_end:
 .align	4
 .globl _dt_start
 _dt_start:
-#if !defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
+#if !defined(CONFIG_GALAXYSMTD_RECOVERY_DIAGNOSTIC) && \
+	!defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
 	.incbin "blob/dtb"
 #endif
 .globl _dt_end
@@ -400,7 +667,8 @@ _dt_end:
 .align	4
 .globl _ramdisk_start
 _ramdisk_start:
-#if !defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
+#if !defined(CONFIG_GALAXYSMTD_RECOVERY_DIAGNOSTIC) && \
+	!defined(CONFIG_SAMSUNG_WAVE_HANDOFF_TEST)
 	.incbin "blob/ramdisk"
 #endif
 .globl _ramdisk_end

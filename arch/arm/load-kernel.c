@@ -4,6 +4,9 @@
  * Copyright (c) 2026, Igor Belwon <igor.belwon@mentallysanemainliners.org>
  */
 
+#include <board.h>
+#include <lib/debug.h>
+#include <lib/simplefb.h>
 #include <main/boot.h>
 #include <string.h>
 
@@ -41,6 +44,35 @@ struct xnu_boot_args {
 
 extern unsigned long dtb_size;
 extern void jump_to_xnu(unsigned int entry, unsigned int boot_args);
+#if defined(CONFIG_SAMSUNG_WAVE)
+extern void wave_xnu_entry_marker(void);
+extern uint32_t wave_xnu_entry_continue;
+extern void wave_xnu_args_marker(void);
+extern uint32_t wave_xnu_args_continue;
+extern void wave_xnu_table_start_marker(void);
+extern uint32_t wave_xnu_table_start_continue;
+extern void wave_xnu_table_zero_marker(void);
+extern uint32_t wave_xnu_table_zero_continue;
+extern void wave_xnu_table_map_marker(void);
+extern uint32_t wave_xnu_table_map_continue;
+extern void wave_xnu_cache_second_marker(void);
+extern uint32_t wave_xnu_cache_second_continue;
+extern void wave_xnu_cache_done_marker(void);
+extern uint32_t wave_xnu_cache_done_continue;
+extern void wave_xnu_stack_start_marker(void);
+extern uint32_t wave_xnu_stack_start_continue;
+extern void wave_xnu_stack_load_marker(void);
+extern uint32_t wave_xnu_stack_load_continue;
+extern void wave_xnu_cache_config_applied_marker(void);
+extern uint32_t wave_xnu_cache_config_applied_continue;
+extern void wave_xnu_dacr_applied_marker(void);
+extern uint32_t wave_xnu_dacr_applied_continue;
+extern void wave_xnu_mmu_enable_marker(void);
+extern uint32_t wave_xnu_mmu_enable_continue;
+extern void wave_xnu_post_mmu_marker(void);
+extern uint32_t wave_xnu_post_mmu_fb_va;
+extern uint32_t wave_xnu_post_mmu_continue;
+#endif
 extern int sd_arch_load_kernel_xnu(unsigned int phys_base,
 				   unsigned int virt_base,
 				   unsigned int load_pa);
@@ -56,19 +88,137 @@ extern unsigned int inflate_in_pos;
 extern uint32_t delta_value;
 #define PAYLOAD_SYM(sym) (*(unsigned long *)((char *)&(sym) + delta_value))
 
+extern void wave_kmark(unsigned int rgb);
 static void fb_mark(unsigned int byte_off, unsigned int color)
 {
-#if CONFIG_XNU_FB_BASE != 0
-	volatile unsigned int *fb = (volatile unsigned int *)CONFIG_XNU_FB_BASE;
-	unsigned int i;
-
-	for (i = 0; i < CONFIG_XNU_FB_WIDTH * 24; i++)
-		fb[(byte_off >> 2) + i] = color;
-#else
 	(void)byte_off;
 	(void)color;
-#endif
 }
+
+#if defined(CONFIG_SAMSUNG_WAVE)
+static int wave_arm_xnu_branch_marker(unsigned int entry_pa,
+				      unsigned int continuation_pa,
+				      unsigned int trampoline_pa,
+				      uint32_t expected_instruction,
+				      uint32_t *continuation)
+{
+	volatile uint32_t *entry = (volatile uint32_t *)entry_pa;
+	int64_t branch_delta = (int64_t)trampoline_pa -
+			      ((int64_t)entry_pa + 8);
+	uint32_t branch;
+
+	if (*entry != expected_instruction ||
+	    (trampoline_pa & 3) || (branch_delta & 3) ||
+	    branch_delta < -0x02000000LL ||
+	    branch_delta > 0x01FFFFFCLL) {
+		unsigned int di;
+		static int dumped;
+		printk(KERN_WARNING,
+		       "xnu: entry marker not armed (insn=%08x, delta=%08x)\n",
+		       *entry, (uint32_t)branch_delta);
+		/* stash diagnostics in the bank1 log page tail gap
+		 * (0x47F007C0..0x47F007FF, past the kernel's 480 entries) so
+		 * they survive to the next boot without flooding the LCD. */
+		if (!dumped) {
+			volatile uint32_t *dg =
+				(volatile uint32_t *)0x47F007C0u;
+			dumped = 1;
+			dg[0] = 0x584E5544u;	/* 'XNUD' */
+			dg[1] = entry_pa;
+			dg[2] = *entry;
+			dg[3] = (uint32_t)branch_delta;
+			for (di = 0; di < 8; di++)
+				printk(KERN_WARNING, "xnu: ep%+d=%08x\n",
+				       (int)(di * 4) - 0x10,
+				       entry[-4 + di]);
+			for (di = 0; di < 8; di++)
+				dg[4 + di] = entry[-4 + di];
+			__asm__ __volatile__("dsb sy" ::: "memory");
+		}
+		return -1;
+	}
+
+	branch = 0xEA000000 |
+		 ((uint32_t)(branch_delta / 4) & 0x00FFFFFF);
+	*continuation = continuation_pa;
+	__asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+	*entry = branch;
+	__asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+	return 0;
+}
+
+static int wave_arm_xnu_entry_marker(unsigned int entry_pa,
+				     unsigned int trampoline_pa)
+{
+	const uint32_t expected_entry_instruction = 0xE3A01000;
+	const uint32_t load_pc_instruction = 0xE51FF004;
+	volatile uint32_t *trampoline = (volatile uint32_t *)trampoline_pa;
+
+	trampoline[0] = load_pc_instruction;
+	trampoline[1] = (uint32_t)(uintptr_t)wave_xnu_entry_marker;
+	__asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+	return wave_arm_xnu_branch_marker(
+		entry_pa, entry_pa + 4, trampoline_pa,
+		expected_entry_instruction, &wave_xnu_entry_continue);
+}
+
+static int wave_arm_xnu_args_marker(unsigned int entry_pa)
+{
+	return wave_arm_xnu_branch_marker(
+		entry_pa + 0x38, entry_pa + 0x3C,
+		(unsigned int)(uintptr_t)wave_xnu_args_marker,
+		0xE590A00C, &wave_xnu_args_continue);
+}
+
+static int wave_arm_xnu_table_marker(unsigned int entry_pa,
+				     unsigned int offset,
+				     unsigned int continuation,
+				     unsigned int shim,
+				     uint32_t expected_instruction,
+				     uint32_t *continuation_slot)
+{
+	return wave_arm_xnu_branch_marker(
+		entry_pa + offset, entry_pa + continuation, shim,
+		expected_instruction, continuation_slot);
+}
+
+static int wave_arm_xnu_post_mmu_marker(unsigned int entry_pa,
+					unsigned int phys_base,
+					unsigned int virt_base,
+					unsigned int fb_pa)
+{
+	volatile uint32_t *hook =
+		(volatile uint32_t *)(uintptr_t)(entry_pa + 0x340);
+	uint64_t marker_alias;
+	uint64_t fb_alias;
+
+	if (virt_base < phys_base || fb_pa < phys_base ||
+	    (uint64_t)fb_pa + 256 >
+		    (uint64_t)phys_base + CONFIG_XNU_MEMSIZE ||
+	    hook[0] != 0xEE112F50 || hook[1] != 0xE3A0300F) {
+		printk(KERN_WARNING,
+		       "xnu: post-MMU marker not armed (insn=%08x %08x)\n",
+		       hook[0], hook[1]);
+		return -1;
+	}
+
+	marker_alias = (uint64_t)(uintptr_t)wave_xnu_post_mmu_marker +
+		       (virt_base - phys_base);
+	fb_alias = (uint64_t)virt_base + (fb_pa - phys_base);
+	if (marker_alias > 0xFFFFFFFFULL || fb_alias > 0xFFFFFFFFULL) {
+		printk(KERN_WARNING, "xnu: post-MMU marker alias overflow\n");
+		return -1;
+	}
+
+	wave_xnu_post_mmu_fb_va = (uint32_t)fb_alias;
+	wave_xnu_post_mmu_continue = entry_pa + 0x348;
+	__asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+	hook[1] = (uint32_t)marker_alias;
+	hook[0] = 0xE51FF004;
+	__asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+	return 0;
+}
+#endif
 
 
 
@@ -76,8 +226,6 @@ static void fb_mark(unsigned int byte_off, unsigned int color)
  * @0x36000 reloc, D gray @0x51000 bss, E navy @0x6C000 main, F purple
  * @0x87000 earlycon, G olive @0xA2000 boot_kernel, H yellow @0xBD000
  * board init, I blue @0xD8000 decoded, J blue @0xF0000 entering XNU. */
-
-#include <lib/debug.h>
 
 static void
 inflate_progress(unsigned int outpos)
@@ -197,6 +345,9 @@ void arch_load_kernel_xnu(void *kernel, void *dt, void *ramdisk)
 	struct xnu_boot_args *ba;
 
 	dsc_arg[0] = 0;
+	wave_kmark(0xFFFFFF); /* white = arch_load_kernel_xnu entry */
+	printk(KERN_EMERG, "xnu: arch_load_kernel_xnu enter phys=%08x virt=%08x\n",
+	       phys_base, virt_base);
 
 #ifdef CONFIG_EXYNOS_SD_FAT
 	/* BRING-UP (J1): FIRST try the FAT32 SD card - if Image/dtb/ramdisk
@@ -495,19 +646,25 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 		       ksize, load_pa, sum);
 	}
 #endif
+	wave_kmark(0xFFFF00); /* yellow = kernel image loaded */
 
 	/* Apple-format device tree right behind the kernel image.
 	 * MUST skip past the kernel's BSS: __DATA vmsize > filesize, and
 	 * kernel statics written at runtime physically alias the DT/boot
 	 * args region if placed at file-end (observed: args fields turned
 	 * into pixel-color garbage like 0xFF000000). */
+#if defined(CONFIG_SAMSUNG_WAVE)
+#endif
 	dt_pa = align_up(load_pa + ksize + 0x1000000, 4);
 	memcpy((void *)dt_pa, dt, dtsize);
+	wave_kmark(0x00FFFF); /* cyan = dtb copied */
 
 	/* boot_args behind the device tree. */
 	ba_pa = align_up(dt_pa + dtsize, 4);
 	ba = (struct xnu_boot_args *) ba_pa;
 	memset(ba, 0, sizeof(*ba));
+#if defined(CONFIG_SAMSUNG_WAVE)
+#endif
 
 	/* HFS+ root ramdisk right behind the boot args, still below
 	 * topOfKernelData so the VM page allocator never touches it.
@@ -744,6 +901,7 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 
 		top = align_up(t1 > t2 ? t1 : t2, 1 << 20);
 	}
+	wave_kmark(0xFF00FF); /* magenta = ramdisk + boot_args laid out */
 
 	ba->Revision = 1;
 	ba->Version = 2;
@@ -758,6 +916,32 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 	ba->Video.v_width = CONFIG_XNU_FB_WIDTH;
 	ba->Video.v_height = CONFIG_XNU_FB_HEIGHT;
 	ba->Video.v_depth = 32;
+#if defined(CONFIG_SAMSUNG_WAVE)
+	{
+		const struct video_info *video = wave_get_video_info();
+
+		if (video) {
+			ba->Video.v_baseAddr =
+				(unsigned int)(uintptr_t)video->address & ~3U;
+			ba->Video.v_rowBytes = video->line_length;
+			ba->Video.v_width = video->width;
+			ba->Video.v_height = video->height;
+			ba->Video.v_depth = video->stride * 8;
+			printk(KERN_INFO,
+			       "xnu: video phys=%08x %ux%u row=%u depth=%u\n",
+			       ba->Video.v_baseAddr, ba->Video.v_width,
+			       ba->Video.v_height, ba->Video.v_rowBytes,
+			       ba->Video.v_depth);
+		} else {
+			ba->Video.v_baseAddr = 0;
+			ba->Video.v_rowBytes = 0;
+			ba->Video.v_width = 0;
+			ba->Video.v_height = 0;
+			ba->Video.v_depth = 0;
+			printk(KERN_WARNING, "xnu: Wave framebuffer unavailable\n");
+		}
+	}
+#endif
 
 	ba->machineType = 0;
 	ba->deviceTreeP = (void *)(dt_pa - phys_base + virt_base);
@@ -807,10 +991,88 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 	{
 		unsigned int entry_off =
 			j1_xnu_entry_offset(load_pa, CONFIG_XNU_ENTRY_OFFSET);
+		unsigned int entry_pa = load_pa + entry_off;
 		printk(KERN_INFO, "xnu: entry offset %x (%s)\n", entry_off,
 		       entry_off == CONFIG_XNU_ENTRY_OFFSET ?
 		       "fallback" : "parsed");
-		jump_to_xnu(load_pa + entry_off, ba_pa);
+#if defined(CONFIG_SAMSUNG_WAVE)
+		if (wave_arm_xnu_entry_marker(
+			    entry_pa, load_pa + ksize + 0x1000) == 0)
+			printk(KERN_INFO, "xnu: entry marker armed\n");
+		if (wave_arm_xnu_args_marker(entry_pa) == 0)
+			printk(KERN_INFO, "xnu: boot-args marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x100, 0x104,
+			    (unsigned int)(uintptr_t)wave_xnu_table_start_marker,
+			    0xE5904010, &wave_xnu_table_start_continue) == 0)
+			printk(KERN_INFO, "xnu: page-table start marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x140, 0x144,
+			    (unsigned int)(uintptr_t)wave_xnu_table_zero_marker,
+			    0xE3A06002, &wave_xnu_table_zero_continue) == 0)
+			printk(KERN_INFO, "xnu: page-table zero marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x1E4, 0x1E8,
+			    (unsigned int)(uintptr_t)wave_xnu_table_map_marker,
+			    0xE3A05000, &wave_xnu_table_map_continue) == 0)
+			printk(KERN_INFO, "xnu: page-table map marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x284, 0x288,
+			    (unsigned int)(uintptr_t)wave_xnu_cache_second_marker,
+			    0xE3A0B002, &wave_xnu_cache_second_continue) == 0)
+			printk(KERN_INFO, "xnu: first cache-maintenance marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x2A4, 0x2A8,
+			    (unsigned int)(uintptr_t)wave_xnu_cache_done_marker,
+			    0xE3A0B000, &wave_xnu_cache_done_continue) == 0)
+			printk(KERN_INFO, "xnu: second cache-maintenance marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x2A8, 0x2AC,
+			    (unsigned int)(uintptr_t)wave_xnu_stack_start_marker,
+			    0xEE0DBF70, &wave_xnu_stack_start_continue) == 0)
+			printk(KERN_INFO, "xnu: pre-stack marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x2B8, 0x2BC,
+			    (unsigned int)(uintptr_t)wave_xnu_stack_load_marker,
+			    0xE24DD050, &wave_xnu_stack_load_continue) == 0)
+			printk(KERN_INFO, "xnu: post-stack marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x2DC, 0x2E0,
+			    (unsigned int)(uintptr_t)
+				    wave_xnu_cache_config_applied_marker,
+			    0xEE29BF50,
+			    &wave_xnu_cache_config_applied_continue) == 0)
+			printk(KERN_INFO, "xnu: cache-config marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x314, 0x318,
+			    (unsigned int)(uintptr_t)
+				    wave_xnu_dacr_applied_marker,
+			    0xEE03BF10,
+			    &wave_xnu_dacr_applied_continue) == 0)
+			printk(KERN_INFO, "xnu: DACR marker armed\n");
+		if (wave_arm_xnu_table_marker(
+			    entry_pa, 0x330, 0x334,
+			    (unsigned int)(uintptr_t)wave_xnu_mmu_enable_marker,
+			    0xE18BB007, &wave_xnu_mmu_enable_continue) == 0)
+			printk(KERN_INFO, "xnu: MMU-enable marker armed\n");
+		{
+			/* post-MMU marker DISABLED: it writes through a guessed physmap
+			 * VA (virt_base + fb_pa - phys_base).  If that VA is not actually
+			 * mapped the store faults and kills XNU at entry+0x340 -- which
+			 * looks identical to the real hang.  The kconsole shim now gives
+			 * real post-MMU text, so the marker is both risky and redundant. */
+		}
+#endif
+		{
+			/* green = reached jump AND entry patch landed (0xEA branch);
+			 * red = reached jump but entry_pa[0] is NOT a branch. */
+			volatile uint32_t *ep = (volatile uint32_t *)entry_pa;
+			wave_kmark(((*ep) & 0xFF000000) == 0xEA000000 ?
+				   0x00FF00 : 0xFF0000);
+		}
+		printk(KERN_EMERG, "xnu: pre-jump entry_pa=%08x ba_pa=%08x\n",
+		       entry_pa, ba_pa);
+		jump_to_xnu(entry_pa, ba_pa);
 	}
 
 	/* Not reached. */

@@ -25,6 +25,7 @@ typedef enum {
 	FB_FORMAT_ABGR8888,
 	FB_FORMAT_BGRA8888,
 	FB_FORMAT_RGB565,
+	FB_FORMAT_ARGB1555,
 } video_format;
 
 struct video_info {
@@ -32,9 +33,12 @@ struct video_info {
 	int width;
 	int height;
 	int stride;
+	int line_length;
 	int scale;
 	int scale_f;
 	void *address;
+	int bg_enable;
+	color bg;
 };
 
 extern void simplefb_mark(unsigned int step);

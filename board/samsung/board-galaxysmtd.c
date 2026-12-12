@@ -43,3 +43,24 @@ struct board_data board_ops = {
 	},
 	.quirks = 0,
 };
+
+#ifdef CONFIG_GALAXYSMTD_RECOVERY_DIAGNOSTIC
+void galaxysmtd_show_recovery_diagnostic(void)
+{
+	/* XWJM2 SBL leaves its 480x800x32bpp scanout buffer at this address. */
+	volatile uint32_t *framebuffer =
+		(volatile uint32_t *)(uintptr_t)0x4ec00000;
+	unsigned int y;
+
+	for (y = 0; y < 800; y++) {
+		unsigned int x;
+
+		for (x = 0; x < 480; x++) {
+			uint32_t pixel = (x / 120 + y / 200) % 2 ?
+				0x00000000 : 0xffffffff;
+
+			framebuffer[y * 480 + x] = pixel;
+		}
+	}
+}
+#endif

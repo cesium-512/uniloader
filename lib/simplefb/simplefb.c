@@ -39,6 +39,8 @@ struct video_info *fb_info;
 #define SIMPLEFB_MARK_BLOCK	40	/* pixels per stage block */
 #define SIMPLEFB_MARK_MAX	11
 
+static int framebuffer_line_length(void);
+
 void simplefb_mark(unsigned int step)
 {
 	volatile char *fb;
@@ -62,7 +64,7 @@ void simplefb_mark(unsigned int step)
 				break;
 			for (y = 0; y < 5; y++) {
 				long int loc = (x * stride) +
-					       (y * width * stride);
+					       (y * framebuffer_line_length());
 
 				fb[loc + 0] = 0xf0;	/* b */
 				fb[loc + 1] = 0xf0;	/* g */
@@ -75,7 +77,16 @@ void simplefb_mark(unsigned int step)
 
 static void clean_fbmem(void *fb, int width, int height, int stride)
 {
-	memset(fb, 0x0, (width * height * stride));
+	int line_length = fb_info->line_length ?
+		fb_info->line_length : width * stride;
+
+	memset(fb, 0x0, height * line_length);
+}
+
+static int framebuffer_line_length(void)
+{
+	return fb_info->line_length ?
+		fb_info->line_length : fb_info->width * fb_info->stride;
 }
 
 static void draw_pixel(volatile char *fb, int x, int y, int width, int stride,
@@ -85,7 +96,7 @@ static void draw_pixel(volatile char *fb, int x, int y, int width, int stride,
 	if (x < 0 || x >= width || y < 0 || y >= fb_info->height)
 		return;
 
-	long int location = (x * stride) + (y * width * stride);
+	long int location = (x * stride) + (y * framebuffer_line_length());
 	switch (fb_info->format) {
 	case FB_FORMAT_ARGB8888:
 		*(fb + location) = c.b;
@@ -114,6 +125,11 @@ static void draw_pixel(volatile char *fb, int x, int y, int width, int stride,
 		*(volatile unsigned short *)(fb + location) = ((c.r >> 3) << 11) |
 							      ((c.g >> 2) << 5)  |
 							       (c.b >> 3);
+		break;
+	case FB_FORMAT_ARGB1555:
+		*(volatile unsigned short *)(fb + location) =
+			((c.a >= 128) << 15) | ((c.r >> 3) << 10) |
+			((c.g >> 3) << 5) | (c.b >> 3);
 		break;
 	}
 }
@@ -198,6 +214,17 @@ void __simplefb_raw_print(const char *text, int text_x, int text_y,
 		int ix = font_index(text[i]);
 		unsigned char *img = letters[ix];
 
+		/* Optional cell background so text stays readable over
+		 * arbitrary framebuffer content (e.g. a white logo). */
+		if (fb_info->bg_enable) {
+			for (int by = 0; by < SCALED_FONTH; by++)
+				for (int bx = 0; bx < SCALED_FONTW; bx++)
+					draw_pixel(fb_info->address,
+						   current_x + bx, current_y + by,
+						   fb_info->width, fb_info->stride,
+						   fb_info->bg);
+		}
+
 		// Draw the character as a scaled bitmap
 		for (int y = 0; y < FONTH; y++) {
 			unsigned char b = img[y];
@@ -239,6 +266,7 @@ static void simplefb_console_write(int level, const char *prefix, const char *ms
 
 	__simplefb_raw_print(prefix, 0, FB_TEXT_TOP_PADDING, pc);
 	__simplefb_raw_print(msg, prefix_width, FB_TEXT_TOP_PADDING, body_color);
+	__simplefb_raw_print("\n", 0, FB_TEXT_TOP_PADDING, body_color);
 }
 
 static const struct console simplefb_console = {
